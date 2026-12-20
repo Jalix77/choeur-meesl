@@ -61,13 +61,45 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Fichier trop volumineux (max 20 Mo)." }, { status: 400 })
   }
 
+  // Le chemin storage doit être scopé sous le dossier du chant concerné
+  // (convention `${song_id}/...` utilisée côté client à l'upload) — empêche
+  // de rattacher à ce chant un objet storage appartenant à un autre chant.
+  if (!storage_path.startsWith(`${song_id}/`)) {
+    return NextResponse.json({ error: "Le fichier ne correspond pas au chant indiqué." }, { status: 400 })
+  }
+
   const admin = createAdminClient()
 
-  // Vérification du type réel du fichier (signature binaire), pas seulement
-  // de l'extension ou du Content-Type déclaré au moment du téléversement.
+  // Remplacement : vérifie que la fiche existe, appartient bien à ce chant et
+  // est déjà une partition — avant d'écraser quoi que ce soit.
+  if (replace_id) {
+    const { data: existing, error: existingErr } = await admin
+      .from("song_files")
+      .select("id, song_id, kind")
+      .eq("id", replace_id)
+      .single()
+
+    if (existingErr || !existing) {
+      await admin.storage.from(BUCKET).remove([storage_path])
+      return NextResponse.json({ error: "Partition à remplacer introuvable." }, { status: 404 })
+    }
+    if (existing.song_id !== song_id || existing.kind !== "sheet") {
+      await admin.storage.from(BUCKET).remove([storage_path])
+      return NextResponse.json({ error: "Cette fiche n'appartient pas au chant indiqué ou n'est pas une partition." }, { status: 400 })
+    }
+  }
+
+  // Vérification du type réel du fichier (signature binaire) et de sa taille
+  // réelle — jamais sur la seule extension, le Content-Type ou la taille
+  // déclarés par le client au moment du téléversement.
   const { data: blob, error: downloadErr } = await admin.storage.from(BUCKET).download(storage_path)
   if (downloadErr || !blob) {
     return NextResponse.json({ error: `Fichier introuvable dans le storage : ${downloadErr?.message ?? "inconnu"}` }, { status: 400 })
+  }
+
+  if (blob.size > MAX_BYTES) {
+    await admin.storage.from(BUCKET).remove([storage_path])
+    return NextResponse.json({ error: "Fichier trop volumineux (max 20 Mo)." }, { status: 400 })
   }
 
   const head = Buffer.from(await blob.slice(0, PDF_MAGIC.length).arrayBuffer())
@@ -79,9 +111,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Le fichier n'est pas un PDF valide (signature binaire incorrecte)." }, { status: 400 })
   }
 
+  const realSizeBytes = blob.size
+
   if (replace_id) {
-    // Remplacement : on connaît déjà l'ancien chemin storage via le client (qui l'a supprimé
-    // avant upload, comme pour l'audio) — ici on met simplement à jour la métadonnée.
     const { data: row, error: dbErr } = await admin
       .from("song_files")
       .update({
@@ -90,7 +122,7 @@ export async function POST(request: NextRequest) {
         storage_path,
         file_name,
         mime_type: "application/pdf",
-        size_bytes,
+        size_bytes: realSizeBytes,
       })
       .eq("id", replace_id)
       .select()
@@ -112,7 +144,7 @@ export async function POST(request: NextRequest) {
       storage_path,
       file_name,
       mime_type: "application/pdf",
-      size_bytes,
+      size_bytes: realSizeBytes,
       uploaded_by: caller.id,
     })
     .select()
