@@ -33,6 +33,17 @@ const YOUTUBE_LABEL_PRESETS = [
   'Playback YouTube',
 ]
 
+const SHEET_LABEL_PRESETS = [
+  'Partition complète',
+  'Piano',
+  'Soprano',
+  'Alto',
+  'Ténor',
+  'Basse',
+  'SATB',
+  'Autre',
+]
+
 const KIND_OPTIONS: { value: FileKind; label: string }[] = [
   { value: 'audio',    label: '🎵 Audio' },
   { value: 'playback', label: '🎹 Playback' },
@@ -40,8 +51,10 @@ const KIND_OPTIONS: { value: FileKind; label: string }[] = [
   { value: 'youtube',  label: '🎥 YouTube' },
 ]
 
-const ACCEPT = 'audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/x-m4a,audio/mp4,audio/m4a'
-const MAX_BYTES = 20 * 1024 * 1024  // 20 MB
+const AUDIO_ACCEPT = 'audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/x-m4a,audio/mp4,audio/m4a'
+const PDF_ACCEPT = 'application/pdf,.pdf'
+const PDF_MAGIC = '%PDF-'
+const MAX_BYTES = 20 * 1024 * 1024  // 20 MB (audio comme PDF)
 
 function formatBytes(n: number | null | undefined): string {
   if (!n) return ''
@@ -188,6 +201,18 @@ export default function FileManager({ songId, files: initialFiles, userRole }: F
       return
     }
 
+    // Vérification rapide (côté client) de la signature binaire réelle du PDF — un
+    // premier filet avant upload. La vérification faisant foi reste celle effectuée
+    // côté serveur (route /api/songs/sheets) une fois le fichier dans le storage.
+    if (kind === 'sheet') {
+      const head = new Uint8Array(await file.slice(0, 5).arrayBuffer())
+      const headStr = new TextDecoder().decode(head)
+      if (headStr !== PDF_MAGIC) {
+        setError("Ce fichier ne semble pas être un PDF valide (signature binaire incorrecte).")
+        return
+      }
+    }
+
     setUploading(true)
     setError('')
     setSuccess('')
@@ -210,7 +235,7 @@ export default function FileManager({ songId, files: initialFiles, userRole }: F
 
     const { error: uploadErr } = await supabase.storage
       .from('song-audios')
-      .upload(storagePath, file, { contentType: file.type, upsert: false })
+      .upload(storagePath, file, { contentType: kind === 'sheet' ? 'application/pdf' : file.type, upsert: false })
 
     clearInterval(progressInterval)
 
@@ -224,6 +249,52 @@ export default function FileManager({ songId, files: initialFiles, userRole }: F
 
     setProgress(88)
     setProgressMsg('Enregistrement des métadonnées…')
+
+    // Les partitions PDF passent par une route serveur dédiée : elle revérifie la
+    // signature binaire réelle du fichier (pas seulement son extension) avant de
+    // persister la métadonnée — voir le commentaire de /api/songs/sheets.
+    if (kind === 'sheet') {
+      const res = await fetch('/api/songs/sheets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          song_id: songId,
+          storage_path: storagePath,
+          label: effectiveLabel.trim(),
+          file_name: file.name,
+          size_bytes: file.size,
+          replace_id: replacing?.id ?? null,
+        }),
+      })
+      const json = await res.json()
+
+      if (!res.ok) {
+        setProgress(0)
+        setProgressMsg('')
+        setError(json.error ?? 'Erreur lors de la vérification du PDF.')
+        setUploading(false)
+        return
+      }
+
+      if (replacing) {
+        setFiles(f => f.map(x => x.id === replacing.id ? json.file : x))
+        setSuccess(`"${effectiveLabel.trim()}" remplacé avec succès.`)
+        setReplacing(null)
+      } else {
+        setFiles(f => [...f, json.file])
+        setSuccess(`"${effectiveLabel.trim()}" téléversé avec succès.`)
+      }
+
+      setProgress(100)
+      setProgressMsg('Terminé !')
+      setLabel('')
+      setCustom('')
+      if (fileRef.current) fileRef.current.value = ''
+      setUploading(false)
+      setTimeout(() => { setProgress(0); setProgressMsg('') }, 1500)
+      router.refresh()
+      return
+    }
 
     const { data: { user } } = await supabase.auth.getUser()
 
@@ -322,7 +393,7 @@ export default function FileManager({ songId, files: initialFiles, userRole }: F
       {/* Header */}
       <div className="flex items-center gap-2">
         <span className="text-xl">🎵</span>
-        <h3 className="font-cinzel font-bold text-[#5A3318]">Audio / Playback</h3>
+        <h3 className="font-cinzel font-bold text-[#5A3318]">Ressources musicales</h3>
       </div>
 
       {/* Existing files */}
@@ -417,7 +488,7 @@ export default function FileManager({ songId, files: initialFiles, userRole }: F
               required={label !== '__custom__'}
             >
               <option value="">— Choisir un label —</option>
-              {(kind === 'youtube' ? YOUTUBE_LABEL_PRESETS : LABEL_PRESETS).map(p => <option key={p} value={p}>{p}</option>)}
+              {(kind === 'youtube' ? YOUTUBE_LABEL_PRESETS : kind === 'sheet' ? SHEET_LABEL_PRESETS : LABEL_PRESETS).map(p => <option key={p} value={p}>{p}</option>)}
               <option value="__custom__">Autre (saisir manuellement)</option>
             </select>
             {label === '__custom__' && (
@@ -436,13 +507,16 @@ export default function FileManager({ songId, files: initialFiles, userRole }: F
         {kind !== 'youtube' && (
           <div>
             <label className="block text-xs font-semibold text-[#5A3318] mb-1">
-              Fichier audio{' '}
-              <span className="font-normal text-[#B87333]/60">(mp3, wav, m4a — max 20 Mo)</span>
+              {kind === 'sheet' ? (
+                <>Fichier PDF{' '}<span className="font-normal text-[#B87333]/60">(partition — max 20 Mo)</span></>
+              ) : (
+                <>Fichier audio{' '}<span className="font-normal text-[#B87333]/60">(mp3, wav, m4a — max 20 Mo)</span></>
+              )}
             </label>
             <input
               ref={fileRef}
               type="file"
-              accept={ACCEPT}
+              accept={kind === 'sheet' ? PDF_ACCEPT : AUDIO_ACCEPT}
               className={inputCls}
               required={!replacing}
               onChange={() => setError('')}
