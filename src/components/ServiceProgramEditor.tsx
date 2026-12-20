@@ -32,7 +32,7 @@ function nextKey(): string {
 }
 
 export default function ServiceProgramEditor({ items, onChange, choristers }: Props) {
-  const inputCls = "w-full border border-[#E2B36A]/50 rounded-lg px-2.5 py-1.5 bg-[#FBF6EC] text-[#5A3318] text-sm focus:outline-none focus:ring-2 focus:ring-[#B87333]/40"
+  const inputCls = "w-full border border-[#E2B36A]/50 rounded-lg px-2.5 py-1.5 bg-[#FBF6EC] text-[#5A3318] text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#B87333]/40"
   const selectCls = inputCls
 
   function update(i: number, patch: Partial<ProgramItemDraft>) {
@@ -59,20 +59,12 @@ export default function ServiceProgramEditor({ items, onChange, choristers }: Pr
   }
 
   return (
-    <div className="border border-[#E2B36A]/50 rounded-xl overflow-hidden">
-      <div className="bg-[#5A3318] px-4 py-2.5">
-        <h4 className="font-cinzel text-white text-sm tracking-wide">Programmation du culte</h4>
-        <p className="text-[#E2B36A]/80 text-xs mt-0.5">
-          Ordre du service — assignez un responsable (membre ou invité) pour chaque élément.
-        </p>
-      </div>
+    <div className="space-y-2">
+      {items.length === 0 && (
+        <p className="text-xs text-[#B87333]/60 italic px-1">Aucun élément — utilisez « + Ajouter un élément » ci-dessous.</p>
+      )}
 
-      <div className="p-3 bg-[#FBF6EC]/40 space-y-2">
-        {items.length === 0 && (
-          <p className="text-xs text-[#B87333]/60 italic px-1">Aucun élément — utilisez « + Ajouter un élément » ci-dessous.</p>
-        )}
-
-        {items.map((item, i) => {
+      {items.map((item, i) => {
           const isExternal = item.assignee_mode === 'external'
           const selectValue = item.profile_id ? item.profile_id : (isExternal ? EXTERNAL : NONE)
 
@@ -188,7 +180,6 @@ export default function ServiceProgramEditor({ items, onChange, choristers }: Pr
         >
           + Ajouter un élément
         </button>
-      </div>
     </div>
   )
 }

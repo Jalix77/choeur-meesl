@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import SongSheet from '@/components/SongSheet'
 import AudioList from '@/components/AudioList'
+import SheetMusicList from '@/components/SheetMusicList'
 import YoutubeList from '@/components/YoutubeList'
 import FileManager from '@/components/FileManager'
 import type { Profile, SongFile } from '@/lib/database.types'
@@ -82,6 +83,11 @@ export default async function SongPage({ params, searchParams }: {
       {/* Audio player — visible to all members when files exist */}
       {filesWithUrls.length > 0 && (
         <AudioList files={filesWithUrls} canDelete={isAdmin} />
+      )}
+
+      {/* Partitions PDF — visible to all members when files exist */}
+      {filesWithUrls.length > 0 && (
+        <SheetMusicList files={filesWithUrls} canDelete={isAdmin} />
       )}
 
       {/* YouTube videos — visible to all members when links exist */}
